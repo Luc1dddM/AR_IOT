@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>IoT AR Light Control – Gesture Powered</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      overflow: hidden;
+      background: #000;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      color: #fff;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    /* ── Camera background ── */
+    #camera-feed {
+      position: fixed;
+      inset: 0;
+      width: 100%; height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      display: none;
+    }
+
+    /* ── Three.js canvas ── */
+    #three-canvas {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+    }
+
+    /* ── Hand skeleton debug canvas ── */
+    #hand-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%; height: 100%;
+      z-index: 2;
+      pointer-events: none;
+      display: none;
+    }
+
+    /* ── Start Screen ── */
+    #start-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #0d1117 0%, #161b22 100%);
+      gap: 24px;
+    }
+    #start-screen h1 {
+      font-size: 28px;
+      font-weight: 700;
+      background: linear-gradient(90deg, #00e676, #00b0ff);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    #start-screen p {
+      color: #8b949e;
+      max-width: 360px;
+      text-align: center;
+      line-height: 1.6;
+      font-size: 14px;
+    }
+    .gesture-legend {
+      display: flex;
+      gap: 32px;
+      margin-top: 4px;
+    }
+    .gesture-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .gesture-item .icon { font-size: 44px; }
+    .gesture-item .label {
+      font-size: 13px;
+      color: #8b949e;
+      font-weight: 600;
+    }
+    #start-btn {
+      padding: 14px 48px;
+      font-size: 18px;
+      font-weight: 600;
+      border: none;
+      border-radius: 28px;
+      cursor: pointer;
+      background: linear-gradient(135deg, #00e676, #00b0ff);
+      color: #003d00;
+      box-shadow: 0 4px 24px rgba(0,230,118,.35);
+      transition: transform .15s, box-shadow .15s;
+    }
+    #start-btn:hover { box-shadow: 0 6px 30px rgba(0,230,118,.5); }
+    #start-btn:active { transform: scale(.96); }
+    #error-msg {
+      display: none;
+      color: #ff5252;
+      font-size: 14px;
+      max-width: 320px;
+      text-align: center;
+      line-height: 1.4;
+    }
+
+    /* ── Loading Overlay ── */
+    #loading-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 99;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 16px;
+      background: rgba(0,0,0,.85);
+      backdrop-filter: blur(8px);
+    }
+    .spinner {
+      width: 48px; height: 48px;
+      border: 4px solid rgba(255,255,255,.15);
+      border-top-color: #00e676;
+      border-radius: 50%;
+      animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── HUD Overlay ── */
+    #hud {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      display: none;
+      pointer-events: none;
+    }
+
+    /* ── Status Bar ── */
+    #status-bar {
+      position: fixed;
+      top: 12px; left: 12px;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      pointer-events: none;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(0,0,0,.55);
+      backdrop-filter: blur(6px);
+      padding: 5px 14px;
+      border-radius: 14px;
+      font-size: 13px;
+    }
+    .dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .dot.green  { background: #00e676; box-shadow: 0 0 6px #00e676; }
+    .dot.yellow { background: #ffd600; }
+    .dot.red    { background: #ff5252; }
+    .dot.blue   { background: #00b0ff; box-shadow: 0 0 6px #00b0ff; }
+
+    /* ── Gesture indicator (big center icon) ── */
+    #gesture-display {
+      position: fixed;
+      top: 45%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-size: 80px;
+      opacity: 0;
+      transition: opacity .3s, transform .3s;
+      pointer-events: none;
+      filter: drop-shadow(0 0 20px rgba(0,0,0,.6));
+      z-index: 11;
+    }
+    #gesture-display.show {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1.1);
+    }
+
+    /* ── Light State Banner ── */
+    #light-banner {
+      position: fixed;
+      bottom: 40px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 28px;
+      border-radius: 24px;
+      font-size: 18px;
+      font-weight: 700;
+      pointer-events: none;
+      transition: background .4s, box-shadow .4s, color .4s;
+      z-index: 11;
+    }
+    #light-banner.off {
+      background: rgba(80,80,80,.7);
+      backdrop-filter: blur(8px);
+      box-shadow: 0 2px 16px rgba(0,0,0,.5);
+      color: #fff;
+    }
+    #light-banner.on {
+      background: rgba(0,230,118,.85);
+      color: #003d00;
+      box-shadow: 0 2px 24px rgba(0,230,118,.6);
+    }
+
+    /* ── Instruction banner ── */
+    #instruction {
+      position: fixed;
+      bottom: 110px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,.6);
+      backdrop-filter: blur(6px);
+      padding: 10px 24px;
+      border-radius: 20px;
+      font-size: 14px;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 11;
+    }
+
+    /* ── Debug toggle ── */
+    #debug-toggle {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      z-index: 20;
+      background: rgba(0,0,0,.5);
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(255,255,255,.15);
+      color: #aaa;
+      padding: 6px 14px;
+      border-radius: 14px;
+      font-size: 12px;
+      cursor: pointer;
+      pointer-events: auto;
+      display: none;
+    }
+    #debug-toggle:active { background: rgba(255,255,255,.15); }
+
+    /* ── IoT Device Panel ── */
+    #iot-panel {
+      position: fixed;
+      top: 90px;
+      right: 12px;
+      z-index: 12;
+      background: rgba(0,0,0,.6);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255,255,255,.1);
+      border-radius: 16px;
+      padding: 14px 18px;
+      min-width: 180px;
+      pointer-events: none;
+      display: none;
+    }
+    #iot-panel h3 {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 1.5px;
+      color: #8b949e;
+      margin-bottom: 10px;
+    }
+    .iot-device {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 0;
+    }
+    .iot-device .device-icon { font-size: 22px; }
+    .iot-device .device-info { flex: 1; }
+    .iot-device .device-name { font-size: 13px; font-weight: 600; }
+    .iot-device .device-status {
+      font-size: 11px;
+      color: #8b949e;
+      transition: color .3s;
+    }
+    .iot-device .device-status.active { color: #00e676; }
+  </style>
+</head>
+<body>
+
+  <!-- ── Camera Background ── -->
+  <video id="camera-feed" autoplay playsinline muted></video>
+
+  <!-- ── Three.js Canvas ── -->
+  <canvas id="three-canvas"></canvas>
+
+  <!-- ── Hand Debug Canvas ── -->
+  <canvas id="hand-canvas"></canvas>
+
+  <!-- ── Start Screen ── -->
+  <div id="start-screen">
+    <h1>💡 IoT AR Light Control</h1>
+    <p>Use your rear camera to place a 3D smart light in AR space. Move it with your hand and toggle it ON/OFF with gestures!</p>
+    <div class="gesture-legend">
+      <div class="gesture-item">
+        <span class="icon">✋</span>
+        <span class="label">Open → ON</span>
+      </div>
+      <div class="gesture-item">
+        <span class="icon">✊</span>
+        <span class="label">Fist → OFF</span>
+      </div>
+      <div class="gesture-item">
+        <span class="icon">👋</span>
+        <span class="label">Move → Drag Light</span>
+      </div>
+    </div>
+    <button id="start-btn">Start AR Experience</button>
+    <p id="error-msg"></p>
+  </div>
+
+  <!-- ── Loading Overlay ── -->
+  <div id="loading-overlay">
+    <div class="spinner"></div>
+    <span id="loading-text">Initializing MediaPipe Hands…</span>
+  </div>
+
+  <!-- ── HUD Overlay ── -->
+  <div id="hud">
+    <div id="status-bar">
+      <span class="status-pill">
+        <span class="dot yellow" id="dot-hand"></span>
+        <span id="text-hand">Hand: scanning…</span>
+      </span>
+      <span class="status-pill">
+        <span class="dot blue" id="dot-gesture"></span>
+        <span id="text-gesture">Gesture: none</span>
+      </span>
+    </div>
+
+    <div id="instruction">✋ Show hand to move light · Open = ON · Fist = OFF</div>
+
+    <div id="gesture-display"></div>
+
+    <div id="light-banner" class="off">
+      <span id="light-icon">💡</span>
+      <span id="light-state-text">Light OFF</span>
+    </div>
+  </div>
+
+  <!-- ── Debug Toggle ── -->
+  <button id="debug-toggle">🦴 Skeleton</button>
+
+  <!-- ── IoT Device Panel ── -->
+  <div id="iot-panel">
+    <h3>IoT Devices</h3>
+    <div class="iot-device">
+      <span class="device-icon">💡</span>
+      <div class="device-info">
+        <div class="device-name">Smart Light</div>
+        <div class="device-status" id="iot-light-status">Offline</div>
+      </div>
+    </div>
+    <div class="iot-device">
+      <span class="device-icon">📡</span>
+      <div class="device-info">
+        <div class="device-name">AR Gateway</div>
+        <div class="device-status active">Connected</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Three.js import map ── -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.162.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.162.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
